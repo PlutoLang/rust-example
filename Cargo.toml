@@ -5,7 +5,7 @@ edition = "2024"
 
 [[bin]]
 name = "Pluto-rust-test"
-path = "src/pluto-test.rs"
+path = "src/main.rs"
 
 [build-dependencies]
 cc = "1.0"
