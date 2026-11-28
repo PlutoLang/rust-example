@@ -5,7 +5,7 @@ pub struct lua_State {
 	next_gcobject: *const std::os::raw::c_void
 }
 
-#[link(name = "pluto", kind = "static")]
+#[link(name = "plutostatic", kind = "static")]
 unsafe extern "C" {
 	pub fn luaL_newstate() -> *mut lua_State;
 }
