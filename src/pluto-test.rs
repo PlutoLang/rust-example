@@ -6,7 +6,7 @@ struct lua_State {
 }
 
 #[link(name = "pluto", kind = "static")]
-extern "C" {
+unsafe extern "C" {
 	fn luaL_newstate() -> *mut lua_State;
 }
 
