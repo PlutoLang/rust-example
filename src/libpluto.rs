@@ -2,8 +2,10 @@
 #![allow(non_snake_case)]
 #![allow(dead_code)]
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::marker::PhantomData;
 use std::ptr;
+use std::ptr::NonNull;
 
 #[repr(C)]
 pub struct lua_State {
@@ -292,4 +294,214 @@ pub unsafe fn lua_isnone(L: *mut lua_State, n: c_int) -> bool {
 
 pub unsafe fn lua_isnoneornil(L: *mut lua_State, n: c_int) -> bool {
 	unsafe { lua_type(L, n) <= 0 }
+}
+
+// Safe wrapper
+
+pub struct State {
+	ptr: NonNull<lua_State>,
+	_not_send: PhantomData<*mut ()>, // a Lua state must stay on one thread
+}
+
+impl State {
+	/// Creates a new main state. Returns None on allocation failure.
+	pub fn new() -> Option<Self> {
+		let ptr = unsafe { luaL_newstate() };
+		NonNull::new(ptr).map(|ptr| State { ptr, _not_send: PhantomData })
+	}
+
+	pub fn openlibs(&self) {
+		unsafe { luaL_openlibs(self.ptr.as_ptr()) }
+	}
+
+	pub fn loadstring(&self, src: &CStr) -> Result<(), c_int> {
+		match unsafe { luaL_loadstring(self.ptr.as_ptr(), src.as_ptr()) } {
+			LUA_OK => Ok(()),
+			err => return Err(err),
+		}
+	}
+
+	pub fn call(&self, nargs: c_int, nresults: c_int) {
+		unsafe { lua_call(self.ptr.as_ptr(), nargs, nresults) };
+	}
+
+	/// Protected call. Returns Err with the Lua status code on failure.
+	pub fn pcall(&self, nargs: c_int, nresults: c_int, errfunc: c_int) -> Result<(), c_int> {
+		match unsafe { lua_pcall(self.ptr.as_ptr(), nargs, nresults, errfunc) } {
+			LUA_OK => Ok(()),
+			err => Err(err),
+		}
+	}
+
+	/// Loads and runs a string in protected mode.
+	pub fn dostring(&self, src: &CStr) -> Result<(), c_int> {
+		match unsafe { luaL_dostring(self.ptr.as_ptr(), src.as_ptr()) } {
+			LUA_OK => Ok(()),
+			err => Err(err),
+		}
+	}
+
+	pub fn gettop(&self) -> c_int {
+		unsafe { lua_gettop(self.ptr.as_ptr()) }
+	}
+
+	pub fn settop(&self, idx: c_int) {
+		unsafe { lua_settop(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn pop(&self, n: c_int) {
+		unsafe { lua_pop(self.ptr.as_ptr(), n) }
+	}
+
+	pub fn absindex(&self, idx: c_int) -> c_int {
+		unsafe { lua_absindex(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn pushvalue(&self, idx: c_int) {
+		unsafe { lua_pushvalue(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn rotate(&self, idx: c_int, n: c_int) {
+		unsafe { lua_rotate(self.ptr.as_ptr(), idx, n) }
+	}
+
+	pub fn copy(&self, from: c_int, to: c_int) {
+		unsafe { lua_copy(self.ptr.as_ptr(), from, to) }
+	}
+
+	/// Ensures there is room for at least `n` extra stack slots.
+	pub fn checkstack(&self, n: c_int) -> bool {
+		unsafe { lua_checkstack(self.ptr.as_ptr(), n) != 0 }
+	}
+
+	pub fn isnil(&self, idx: c_int) -> bool {
+		unsafe { lua_isnil(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn isnoneornil(&self, idx: c_int) -> bool {
+		unsafe { lua_isnoneornil(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn isboolean(&self, idx: c_int) -> bool {
+		unsafe { lua_isboolean(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn istable(&self, idx: c_int) -> bool {
+		unsafe { lua_istable(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn isfunction(&self, idx: c_int) -> bool {
+		unsafe { lua_isfunction(self.ptr.as_ptr(), idx) }
+	}
+
+	pub fn isnumber(&self, idx: c_int) -> bool {
+		unsafe { lua_isnumber(self.ptr.as_ptr(), idx) != 0 }
+	}
+
+	pub fn isinteger(&self, idx: c_int) -> bool {
+		unsafe { lua_isinteger(self.ptr.as_ptr(), idx) != 0 }
+	}
+
+	pub fn isstring(&self, idx: c_int) -> bool {
+		unsafe { lua_isstring(self.ptr.as_ptr(), idx) != 0 }
+	}
+
+	/// Lua truthiness of the value at `idx`.
+	pub fn toboolean(&self, idx: c_int) -> bool {
+		unsafe { lua_toboolean(self.ptr.as_ptr(), idx) != 0 }
+	}
+
+	/// Returns the value as an integer if it is convertible to one.
+	pub fn tointeger(&self, idx: c_int) -> Option<c_int> {
+		let mut isnum: c_int = 0;
+		let v = unsafe { lua_tointegerx(self.ptr.as_ptr(), idx, &mut isnum) };
+		if isnum != 0 { Some(v) } else { None }
+	}
+
+	/// Returns the value as a number if it is convertible to one.
+	pub fn tonumber(&self, idx: c_int) -> Option<lua_Number> {
+		let mut isnum: c_int = 0;
+		let v = unsafe { lua_tonumberx(self.ptr.as_ptr(), idx, &mut isnum) };
+		if isnum != 0 { Some(v) } else { None }
+	}
+
+	/// Returns a copy of the string at `idx` (numbers are converted), or None if not a string.
+	pub fn tostring(&self, idx: c_int) -> Option<String> {
+		let mut len: usize = 0;
+		let p = unsafe { lua_tolstring(self.ptr.as_ptr(), idx, &mut len) };
+		if p.is_null() {
+			return None;
+		}
+		let bytes = unsafe { std::slice::from_raw_parts(p as *const u8, len) };
+		Some(String::from_utf8_lossy(bytes).into_owned())
+	}
+
+	pub fn pushnil(&self) {
+		unsafe { lua_pushnil(self.ptr.as_ptr()) }
+	}
+
+	pub fn pushinteger(&self, n: c_int) {
+		unsafe { lua_pushinteger(self.ptr.as_ptr(), n) }
+	}
+
+	pub fn pushnumber(&self, n: lua_Number) {
+		unsafe { lua_pushnumber(self.ptr.as_ptr(), n) }
+	}
+
+	pub fn pushboolean(&self, b: bool) {
+		unsafe { lua_pushboolean(self.ptr.as_ptr(), b as c_int) }
+	}
+
+	pub fn pushstring(&self, s: &CStr) {
+		unsafe { lua_pushstring(self.ptr.as_ptr(), s.as_ptr()); }
+	}
+
+	/// Pushes arbitrary bytes (may contain interior NULs).
+	pub fn pushbytes(&self, s: &[u8]) {
+		unsafe { lua_pushlstring(self.ptr.as_ptr(), s.as_ptr() as *const c_char, s.len()); }
+	}
+
+	/// Pushes global `name` and returns its type tag.
+	pub fn getglobal(&self, name: &CStr) -> c_int {
+		unsafe { lua_getglobal(self.ptr.as_ptr(), name.as_ptr()) }
+	}
+
+	/// Pops the top value and assigns it to global `name`.
+	pub fn setglobal(&self, name: &CStr) {
+		unsafe { lua_setglobal(self.ptr.as_ptr(), name.as_ptr()) }
+	}
+
+	/// Pushes `t[name]` where `t` is at `idx`; returns its type tag.
+	pub fn getfield(&self, idx: c_int, name: &CStr) -> c_int {
+		unsafe { lua_getfield(self.ptr.as_ptr(), idx, name.as_ptr()) }
+	}
+
+	/// Pops the top value and assigns it to `t[name]` where `t` is at `idx`.
+	pub fn setfield(&self, idx: c_int, name: &CStr) {
+		unsafe { lua_setfield(self.ptr.as_ptr(), idx, name.as_ptr()) }
+	}
+
+	/// Pushes `t[n]` where `t` is at `idx`; returns its type tag.
+	pub fn geti(&self, idx: c_int, n: c_int) -> c_int {
+		unsafe { lua_geti(self.ptr.as_ptr(), idx, n) }
+	}
+
+	/// Pops the top value and assigns it to `t[n]` where `t` is at `idx`.
+	pub fn seti(&self, idx: c_int, n: c_int) {
+		unsafe { lua_seti(self.ptr.as_ptr(), idx, n) }
+	}
+
+	pub fn newtable(&self) {
+		unsafe { lua_newtable(self.ptr.as_ptr()) }
+	}
+
+	pub fn createtable(&self, narr: c_int, nrec: c_int) {
+		unsafe { lua_createtable(self.ptr.as_ptr(), narr, nrec) }
+	}
+}
+
+impl Drop for State {
+	fn drop(&mut self) {
+		unsafe { lua_close(self.ptr.as_ptr()) }
+	}
 }
