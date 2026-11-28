@@ -1,0 +1,11 @@
+[package]
+name = "Pluto-rust-test"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "Pluto-rust-test"
+path = "src/pluto-test.rs"
+
+[build-dependencies]
+cc = "1.0"
