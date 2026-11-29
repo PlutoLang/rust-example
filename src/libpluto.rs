@@ -321,8 +321,8 @@ impl State {
 		}
 	}
 
-	pub fn call(&self, nargs: c_int, nresults: c_int) {
-		unsafe { lua_call(self.ptr.as_ptr(), nargs, nresults) };
+	pub fn call(&self, nargs: c_int, nresults: c_int) -> Result<(), c_int> {
+		self.pcall(nargs, nresults, 0)
 	}
 
 	/// Protected call. Returns Err with the Lua status code on failure.
